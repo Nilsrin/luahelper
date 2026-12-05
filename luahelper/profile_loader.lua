@@ -6,7 +6,6 @@
 
 local theme        = require('theme');
 local inventory    = require('inventory');
-local explainer    = require('explainer');
 local dynamicRules = require('dynamic_rules');
 
 local loader = {};
@@ -518,6 +517,54 @@ local function FindSourceLine(sourceLines, keyName)
     return nil;
 end
 
+-- Extract the designated 2-line comment block immediately above a set declaration:
+--   -- <Name>
+--   -- <Explainer>
+-- Skips blank lines between the comment block and the set declaration, and ignores
+-- decorative divider lines (e.g. `--------------`).
+local function ExtractSetComment(sourceLines, setLineNum, fallbackName)
+    local defaultName = fallbackName or '';
+    if not sourceLines or not setLineNum or setLineNum <= 1 then
+        return defaultName, '', false;
+    end
+
+    local idx = setLineNum - 1;
+    -- Skip blank/whitespace lines between the comment block and the set declaration
+    while idx >= 1 and (sourceLines[idx]:match('^%s*$') ~= nil) do
+        idx = idx - 1;
+    end
+
+    -- Collect contiguous non-divider `--` comment lines walking upward
+    local collected = {};
+    while idx >= 1 do
+        local line = sourceLines[idx];
+        -- Stop at block comment delimiters or decorative divider lines (e.g. `----`, `====`)
+        if line:match('^%s*%-%-%[%[') or line:match('^%s*%-%-+[%-%=%*_]+%s*$') then
+            break;
+        end
+        local text = line:match('^%s*%-%-%s?(.-)%s*$');
+        if text ~= nil then
+            table.insert(collected, 1, text);
+            idx = idx - 1;
+        else
+            break;
+        end
+    end
+
+    if #collected >= 2 then
+        local cName = (collected[1] ~= '') and collected[1] or defaultName;
+        local descParts = {};
+        for i = 2, #collected do
+            if collected[i] ~= '' then
+                table.insert(descParts, collected[i]);
+            end
+        end
+        return cName, table.concat(descParts, ' '), true;
+    end
+
+    return defaultName, '', false;
+end
+
 local function ExtractSetsRecursive(tbl, prefix, outSets, visited, sourceLines)
     if type(tbl) ~= 'table' or visited[tbl] then
         return;
@@ -577,19 +624,24 @@ local function ExtractSetsRecursive(tbl, prefix, outSets, visited, sourceLines)
                     local displayName = fullName:gsub('_Priority$', '');
                     local cls = theme.ClassifySet(displayName);
                     local lineNum = FindSourceLine(sourceLines, rawKey);
+                    local commentName, commentExplainer, hasComment = ExtractSetComment(sourceLines, lineNum, displayName);
 
                     table.insert(outSets, {
-                        name        = fullName,
-                        displayName = displayName,
-                        shortName   = rawKey,
-                        category    = cls.category,
-                        icon        = cls.icon,
-                        accentColor = cls.color,
-                        element     = cls.element,
-                        isPriority  = isPriority,
-                        slotCount   = filledSlots,
-                        slots       = slots,
-                        sourceLine  = lineNum,
+                        name                 = fullName,
+                        displayName          = displayName,
+                        shortName            = rawKey,
+                        category             = cls.category,
+                        icon                 = cls.icon,
+                        accentColor          = cls.color,
+                        element              = cls.element,
+                        isPriority           = isPriority,
+                        slotCount            = filledSlots,
+                        slots                = slots,
+                        sourceLine           = lineNum,
+                        commentName          = commentName,
+                        commentExplainer     = commentExplainer,
+                        hasDesignatedComment = hasComment,
+                        commentDirty         = false,
                     });
                 end
             end
@@ -697,29 +749,6 @@ function loader.LoadProfile(profileInfo)
 
     local extracted = {};
     ExtractSetsRecursive(rawSets, '', extracted, {}, sourceLines);
-
-    -- Attach plain-English explainers and static Lua rule usage summaries
-    explainer.AttachExplainers(extracted, sourceLines);
-
-    -- If a custom-named set landed in 'Other Sets', promote it using its actual Lua handler
-    for _, setObj in ipairs(extracted) do
-        if setObj.category == 'Other Sets' and setObj.usages and #setObj.usages > 0 then
-            local h = setObj.usages[1].handler;
-            if h == 'HandleWeaponskill' then
-                setObj.category    = 'Melee & WS';
-                setObj.icon        = theme.Icons.WS;
-                setObj.accentColor = theme.Colors.Gold;
-            elseif h == 'HandlePrecast' or h == 'HandlePreshot' then
-                setObj.category    = 'Precast & Haste';
-                setObj.icon        = theme.Icons.Precast;
-                setObj.accentColor = theme.Colors.Gold;
-            elseif h == 'HandleMidshot' then
-                setObj.category    = 'Melee & WS';
-                setObj.icon        = theme.Icons.Melee;
-                setObj.accentColor = theme.Colors.Header;
-            end
-        end
-    end
 
     -- Sort sets deterministically: by declaration line if known, then alphabetically
     table.sort(extracted, function(a, b)

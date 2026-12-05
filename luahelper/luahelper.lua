@@ -4,8 +4,8 @@
 --]]
 
 addon.name    = 'LuaHelper';
-addon.author  = 'LuaHelper';
-addon.version = '0.1';
+addon.author  = 'Nils';
+addon.version = '.5';
 addon.desc    = 'Visual in-game browser and editor for LuAshitacast gearsets and rules.';
 addon.link    = '';
 
@@ -27,9 +27,7 @@ local function PrintError(msg)
     print(chat.header(addon.name):append(chat.error(msg)));
 end
 
--- =========================================================================
--- Lifecycle Events
--- =========================================================================
+
 ashita.events.register('load', 'luahelper_load_cb', function()
     inventory.Scan(true);
     ui:Show();

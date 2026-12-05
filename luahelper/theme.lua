@@ -24,19 +24,67 @@ theme.Colors = {
 
     -- Surfaces & Borders
     BgWindow       = { 0.07, 0.08, 0.11, 0.96 },
+    BgPopup        = { 0.06, 0.08, 0.11, 0.98 },
     BgSidebar      = { 0.05, 0.06, 0.09, 0.94 },
     BgCard         = { 0.11, 0.13, 0.17, 0.94 },
+    BgCommentCard  = { 0.09, 0.12, 0.17, 0.92 },
     BgSlot         = { 0.10, 0.12, 0.16, 0.96 },
     BgSlotEmpty    = { 0.07, 0.08, 0.10, 0.65 },
     BgSlotHover    = { 0.16, 0.20, 0.28, 0.98 },
+    BgIconFrame    = { 0.05, 0.06, 0.08, 0.92 },
+    CardHoverTint  = { 0.24, 0.34, 0.52, 0.28 },
     BorderDark     = { 0.22, 0.25, 0.32, 0.85 },
     BorderSubtle   = { 0.17, 0.20, 0.26, 0.70 },
+    BorderReady    = { 0.24, 0.56, 0.36, 0.78 },
+    BorderStorage  = { 0.72, 0.54, 0.18, 0.85 },
+    BorderMissing  = { 0.72, 0.24, 0.26, 0.85 },
+
+    -- Title & Frame
+    TitleBg        = { 0.06, 0.08, 0.11, 0.98 },
+    TitleBgActive  = { 0.10, 0.14, 0.21, 0.98 },
+    FrameBg        = { 0.12, 0.15, 0.21, 0.95 },
+    FrameBgHovered = { 0.18, 0.23, 0.32, 1.00 },
+    FrameBgActive  = { 0.22, 0.29, 0.40, 1.00 },
+
+    -- Category Headers
+    CatIdle        = { 0.09, 0.11, 0.15, 0.65 },
+    CatHover       = { 0.14, 0.18, 0.25, 0.90 },
+    CatActive      = { 0.17, 0.22, 0.30, 1.00 },
 
     -- Navigation / Buttons
     NavIdle        = { 0.11, 0.14, 0.19, 0.78 },
     NavSelected    = { 0.19, 0.27, 0.40, 0.96 },
     NavHover       = { 0.24, 0.34, 0.50, 1.00 },
     NavActive      = { 0.30, 0.42, 0.60, 1.00 },
+
+    -- Missing / Storage Sidebar & Picker Highlights
+    NavMissIdle    = { 0.32, 0.12, 0.14, 0.88 },
+    NavMissHover   = { 0.44, 0.16, 0.19, 0.98 },
+    NavMissActive  = { 0.52, 0.20, 0.23, 1.00 },
+    NavMissSel     = { 0.44, 0.15, 0.18, 0.96 },
+    NavMissSelHov  = { 0.52, 0.19, 0.22, 1.00 },
+    NavMissSelAct  = { 0.58, 0.22, 0.26, 1.00 },
+    NavMissText    = { 1.00, 0.82, 0.82, 1.00 },
+    NavMissOutline = { 0.90, 0.30, 0.32, 0.55 },
+    NavMissOutSel  = { 0.90, 0.30, 0.32, 0.90 },
+
+    NavStoreIdle   = { 0.32, 0.24, 0.09, 0.88 },
+    NavStoreHover  = { 0.43, 0.33, 0.13, 0.98 },
+    NavStoreActive = { 0.50, 0.39, 0.16, 1.00 },
+    NavStoreSel    = { 0.42, 0.32, 0.11, 0.96 },
+    NavStoreSelHov = { 0.50, 0.38, 0.15, 1.00 },
+    NavStoreSelAct = { 0.56, 0.43, 0.18, 1.00 },
+    NavStoreText   = { 1.00, 0.93, 0.72, 1.00 },
+    NavStoreOutline= { 0.95, 0.72, 0.24, 0.55 },
+    NavStoreOutSel = { 0.95, 0.72, 0.24, 0.90 },
+
+    StorageRowBg   = { 0.38, 0.29, 0.08, 0.80 },
+    StorageRowHdr  = { 0.48, 0.36, 0.10, 0.90 },
+    StorageRowHov  = { 0.54, 0.41, 0.13, 0.95 },
+    StorageRowAct  = { 0.60, 0.46, 0.16, 1.00 },
+    StorageNameTxt = { 1.00, 0.92, 0.58, 1.00 },
+    StorageLvlTxt  = { 0.92, 0.82, 0.50, 0.95 },
+    MissingNameTxt = { 0.98, 0.70, 0.70, 1.00 },
 
     ButtonIdle     = { 0.17, 0.23, 0.34, 0.92 },
     ButtonHover    = { 0.26, 0.36, 0.52, 1.00 },
@@ -50,14 +98,10 @@ theme.Colors = {
     BtnSuccessText    = { 0.90, 0.98, 0.92, 1.00 },
 
     -- Status Colors (Inventory / Ownership)
-    StatusReady    = { 0.34, 0.84, 0.52, 1.00 }, -- Inventory / Wardrobe (Equippable)
-    StatusStorage  = { 0.96, 0.74, 0.28, 1.00 }, -- Safe / Satchel / Sack / Case / Storage / Locker
-    StatusMissing  = { 0.94, 0.36, 0.36, 1.00 }, -- Not found on character
-    StatusSpecial  = { 0.62, 0.68, 0.78, 1.00 }, -- remove / displaced / empty
-
-    StatusReadyBg  = { 0.12, 0.26, 0.18, 0.85 },
-    StatusStoreBg  = { 0.28, 0.21, 0.10, 0.85 },
-    StatusMissBg   = { 0.28, 0.12, 0.14, 0.85 },
+    StatusReady    = { 0.34, 0.84, 0.52, 1.00 },
+    StatusStorage  = { 0.96, 0.74, 0.28, 1.00 },
+    StatusMissing  = { 0.94, 0.36, 0.36, 1.00 },
+    StatusSpecial  = { 0.62, 0.68, 0.78, 1.00 },
 
     -- Element Colors
     ElemFire       = { 0.98, 0.42, 0.24, 1.00 },
@@ -261,18 +305,19 @@ end
 -- ImGui Window Style Push / Pop Helpers
 -- =========================================================================
 function theme.PushWindowStyle()
-    imgui.PushStyleColor(ImGuiCol_WindowBg,        theme.Colors.BgWindow);
-    imgui.PushStyleColor(ImGuiCol_ChildBg,         theme.Colors.BgSidebar);
-    imgui.PushStyleColor(ImGuiCol_Border,          theme.Colors.BorderDark);
-    imgui.PushStyleColor(ImGuiCol_TitleBg,         { 0.06, 0.08, 0.11, 0.98 });
-    imgui.PushStyleColor(ImGuiCol_TitleBgActive,   { 0.10, 0.14, 0.21, 0.98 });
-    imgui.PushStyleColor(ImGuiCol_FrameBg,         { 0.12, 0.15, 0.21, 0.95 });
-    imgui.PushStyleColor(ImGuiCol_FrameBgHovered,  { 0.18, 0.23, 0.32, 1.00 });
-    imgui.PushStyleColor(ImGuiCol_FrameBgActive,   { 0.22, 0.29, 0.40, 1.00 });
-    imgui.PushStyleColor(ImGuiCol_Header,          theme.Colors.NavSelected);
-    imgui.PushStyleColor(ImGuiCol_HeaderHovered,   theme.Colors.NavHover);
-    imgui.PushStyleColor(ImGuiCol_HeaderActive,    theme.Colors.NavActive);
-    imgui.PushStyleColor(ImGuiCol_Separator,       theme.Colors.BorderDark);
+    local c = theme.Colors;
+    imgui.PushStyleColor(ImGuiCol_WindowBg,       c.BgWindow);
+    imgui.PushStyleColor(ImGuiCol_ChildBg,        c.BgSidebar);
+    imgui.PushStyleColor(ImGuiCol_Border,         c.BorderDark);
+    imgui.PushStyleColor(ImGuiCol_TitleBg,        c.TitleBg);
+    imgui.PushStyleColor(ImGuiCol_TitleBgActive,  c.TitleBgActive);
+    imgui.PushStyleColor(ImGuiCol_FrameBg,        c.FrameBg);
+    imgui.PushStyleColor(ImGuiCol_FrameBgHovered, c.FrameBgHovered);
+    imgui.PushStyleColor(ImGuiCol_FrameBgActive,  c.FrameBgActive);
+    imgui.PushStyleColor(ImGuiCol_Header,         c.NavSelected);
+    imgui.PushStyleColor(ImGuiCol_HeaderHovered,  c.NavHover);
+    imgui.PushStyleColor(ImGuiCol_HeaderActive,   c.NavActive);
+    imgui.PushStyleColor(ImGuiCol_Separator,      c.BorderDark);
 
     imgui.PushStyleVar(ImGuiStyleVar_WindowRounding, 6.0);
     imgui.PushStyleVar(ImGuiStyleVar_ChildRounding,  5.0);

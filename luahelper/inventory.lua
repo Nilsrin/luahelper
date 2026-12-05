@@ -2,22 +2,24 @@
 * LuaHelper - Live Inventory, Storage Location & Equippable Item Query Module
 * Scans character containers via AshitaCore MemoryManager to report ownership/locations
 * and query all items equippable by a specific job in a specific equipment slot.
-* Pattern inspired by xitools/inv.lua.
 --]]
 
 local bit   = require('bit');
 local icons = require('icons');
 
 local inventory = {
-    ByLowerName     = {}, -- [lowerName] = entry
-    ById            = {}, -- [itemId] = entry
-    EquippableOwned = {}, -- array of owned equippable entries
-    GameEquipDb     = nil, -- lazily indexed array of all game equipment (10240..28671)
+    ByLowerName     = {},
+    ById            = {},
+    EquippableOwned = {},
+    GameEquipDb     = nil,
     LastScan        = 0,
+    Version         = 0, -- Incremented on every scan for O(1) UI cache invalidation
     TotalItems      = 0,
 };
 
--- Container metadata matching FFXI / Ashita v4 container IDs
+-- Static item description cache (item descriptions never change during a session)
+local descCache = {};
+
 local CONTAINERS = {
     { id =  0, name = 'Inventory',   shortName = 'Inv',   equippable = true  },
     { id =  8, name = 'Wardrobe 1',  shortName = 'W1',    equippable = true  },
@@ -52,9 +54,22 @@ end
 inventory.JobNames    = JOB_NAMES;
 inventory.JobAbbrToId = JOB_ABBR_TO_ID;
 
--- =========================================================================
--- Job Formatting & Profile Name Detection
--- =========================================================================
+local function GetCachedDesc(itemId, rawDesc)
+    local cached = descCache[itemId];
+    if cached ~= nil then
+        return cached;
+    end
+    local cleaned = icons.CleanDescription(rawDesc or '');
+    local single  = cleaned:gsub('[\r\n]+', '  '):gsub('%s%s+', '  ');
+    cached = {
+        desc       = cleaned,
+        descSingle = single,
+        descLower  = string.lower(single),
+    };
+    descCache[itemId] = cached;
+    return cached;
+end
+
 function inventory.FormatJobs(bitfield)
     if not bitfield or bitfield == 0 then
         return '';
@@ -71,33 +86,26 @@ function inventory.FormatJobs(bitfield)
     return table.concat(out, ' ');
 end
 
--- Infers jobId, jobAbbr, and optional level cap from profile names like:
--- "THF", "BLM", "NIN60", "RDM40", "Nils_WAR", "Soreen_PLD75"
 function inventory.DetectJobFromProfileName(profileName)
     if type(profileName) ~= 'string' or profileName == '' then
         return nil, nil, nil;
     end
-
     local clean = profileName:gsub('%.lua$', '');
 
-    -- 1. Direct exact or prefix+level (e.g., "THF", "NIN60", "RDM40")
     local headAbbr, headLvl = clean:match('^([A-Za-z][A-Za-z][A-Za-z])(%d*)$');
     if headAbbr then
         local upper = string.upper(headAbbr);
         if JOB_ABBR_TO_ID[upper] then
-            local cap = (headLvl ~= '') and tonumber(headLvl) or nil;
-            return JOB_ABBR_TO_ID[upper], upper, cap;
+            return JOB_ABBR_TO_ID[upper], upper, (headLvl ~= '') and tonumber(headLvl) or nil;
         end
     end
 
-    -- 2. Split by separators (_, -, space) and look for a 3-letter job token (with optional level)
     for token in clean:gmatch('[^_%-%s]+') do
         local abbr, lvl = token:match('^([A-Za-z][A-Za-z][A-Za-z])(%d*)$');
         if abbr then
             local upper = string.upper(abbr);
             if JOB_ABBR_TO_ID[upper] then
-                local cap = (lvl ~= '') and tonumber(lvl) or nil;
-                return JOB_ABBR_TO_ID[upper], upper, cap;
+                return JOB_ABBR_TO_ID[upper], upper, (lvl ~= '') and tonumber(lvl) or nil;
             end
         end
     end
@@ -105,18 +113,6 @@ function inventory.DetectJobFromProfileName(profileName)
     return nil, nil, nil;
 end
 
--- =========================================================================
--- Description Formatting Helper
--- =========================================================================
-local function BuildDescFields(rawDesc)
-    local cleaned = icons.CleanDescription(rawDesc or '');
-    local single = cleaned:gsub('[\r\n]+', '  '):gsub('%s%s+', '  ');
-    return cleaned, single, string.lower(single);
-end
-
--- =========================================================================
--- Live Inventory Scanner
--- =========================================================================
 function inventory.Scan(force)
     local now = os.clock();
     if not force and (now - inventory.LastScan) < 2.5 then
@@ -126,12 +122,8 @@ function inventory.Scan(force)
 
     local memMgr = AshitaCore:GetMemoryManager();
     local resMgr = AshitaCore:GetResourceManager();
-    if memMgr == nil or resMgr == nil then
-        return;
-    end
-
-    local invMgr = memMgr:GetInventory();
-    if invMgr == nil then
+    local invMgr = memMgr and memMgr:GetInventory() or nil;
+    if invMgr == nil or resMgr == nil then
         return;
     end
 
@@ -142,72 +134,68 @@ function inventory.Scan(force)
 
     for _, bag in ipairs(CONTAINERS) do
         local maxSlots = invMgr:GetContainerCountMax(bag.id) or 0;
-        if maxSlots > 0 then
-            for slotIdx = 1, maxSlots do
-                local item = invMgr:GetContainerItem(bag.id, slotIdx);
-                if item ~= nil and item.Id ~= nil and item.Id > 0 and item.Id ~= 65535 and (item.Count or 0) > 0 then
-                    local res = resMgr:GetItemById(item.Id);
-                    if res ~= nil then
-                        total = total + 1;
+        for slotIdx = 1, maxSlots do
+            local item = invMgr:GetContainerItem(bag.id, slotIdx);
+            if item ~= nil and item.Id and item.Id > 0 and item.Id ~= 65535 and (item.Count or 0) > 0 then
+                local res = resMgr:GetItemById(item.Id);
+                if res ~= nil then
+                    total = total + 1;
 
-                        local entry = byId[item.Id];
-                        if entry == nil then
-                            local nameStr = (res.Name and res.Name[1]) or '';
-                            local logStr  = (res.LogNameSingular and res.LogNameSingular[1]) or '';
-                            local descEsc, descSingle, descLower = BuildDescFields(res.Description and res.Description[1] or '');
-                            local isEquip = ((res.Type == 4 or res.Type == 5) and (res.Slots or 0) > 0);
+                    local entry = byId[item.Id];
+                    if entry == nil then
+                        local nameStr = (res.Name and res.Name[1]) or '';
+                        local logStr  = (res.LogNameSingular and res.LogNameSingular[1]) or '';
+                        local isEquip = ((res.Type == 4 or res.Type == 5) and (res.Slots or 0) > 0);
+                        local dInfo   = isEquip and GetCachedDesc(item.Id, res.Description and res.Description[1]) or nil;
 
-                            entry = {
-                                id          = item.Id,
-                                name        = nameStr,
-                                nameLower   = string.lower(nameStr),
-                                logName     = logStr,
-                                type        = res.Type or 0,
-                                slots       = res.Slots or 0,
-                                jobs        = res.Jobs or 0,
-                                level       = res.Level or 0,
-                                desc        = descEsc,
-                                descSingle  = descSingle,
-                                descLower   = descLower,
-                                isEquip     = isEquip,
-                                locations   = {},
-                            };
-                            byId[item.Id] = entry;
+                        entry = {
+                            id         = item.Id,
+                            name       = nameStr,
+                            nameLower  = string.lower(nameStr),
+                            logName    = logStr,
+                            type       = res.Type or 0,
+                            slots      = res.Slots or 0,
+                            jobs       = res.Jobs or 0,
+                            level      = res.Level or 0,
+                            desc       = dInfo and dInfo.desc or '',
+                            descSingle = dInfo and dInfo.descSingle or '',
+                            descLower  = dInfo and dInfo.descLower or '',
+                            isEquip    = isEquip,
+                            locations  = {},
+                        };
+                        byId[item.Id] = entry;
 
-                            if nameStr ~= '' then
-                                byLowerName[entry.nameLower] = entry;
-                            end
-                            if logStr ~= '' then
-                                local lowerLog = string.lower(logStr);
-                                if byLowerName[lowerLog] == nil then
-                                    byLowerName[lowerLog] = entry;
-                                end
-                            end
-
-                            if isEquip then
-                                table.insert(equippableOwned, entry);
+                        if nameStr ~= '' then
+                            byLowerName[entry.nameLower] = entry;
+                        end
+                        if logStr ~= '' then
+                            local lowerLog = string.lower(logStr);
+                            if byLowerName[lowerLog] == nil then
+                                byLowerName[lowerLog] = entry;
                             end
                         end
+                        if isEquip then
+                            table.insert(equippableOwned, entry);
+                        end
+                    end
 
-                        -- Aggregate duplicate containers neatly
-                        local foundLoc = nil;
-                        for _, loc in ipairs(entry.locations) do
-                            if loc.id == bag.id then
-                                foundLoc = loc;
-                                break;
-                            end
+                    local foundLoc = nil;
+                    for _, loc in ipairs(entry.locations) do
+                        if loc.id == bag.id then
+                            foundLoc = loc;
+                            break;
                         end
-                        if foundLoc ~= nil then
-                            foundLoc.count = foundLoc.count + (item.Count or 1);
-                        else
-                            table.insert(entry.locations, {
-                                id         = bag.id,
-                                name       = bag.name,
-                                shortName  = bag.shortName,
-                                equippable = bag.equippable,
-                                count      = item.Count or 1,
-                            });
-                        end
+                    end
+                    if foundLoc ~= nil then
+                        foundLoc.count = foundLoc.count + (item.Count or 1);
+                    else
+                        table.insert(entry.locations, {
+                            id         = bag.id,
+                            name       = bag.name,
+                            shortName  = bag.shortName,
+                            equippable = bag.equippable,
+                            count      = item.Count or 1,
+                        });
                     end
                 end
             end
@@ -218,11 +206,9 @@ function inventory.Scan(force)
     inventory.ById            = byId;
     inventory.EquippableOwned = equippableOwned;
     inventory.TotalItems      = total;
+    inventory.Version         = inventory.Version + 1;
 end
 
--- =========================================================================
--- Ownership Lookup
--- =========================================================================
 local function ResolveEntryOwnership(entry)
     if entry == nil or #entry.locations == 0 then
         return 'missing', nil, {};
@@ -235,30 +221,22 @@ local function ResolveEntryOwnership(entry)
     return 'storage', entry.locations[1], entry.locations;
 end
 
--- Lookup ownership status for an item name.
--- Returns: status, primaryLoc, allLocs, itemId
 function inventory.LookupItem(itemName)
     if type(itemName) ~= 'string' or itemName == '' then
         return 'empty', nil, {}, nil;
     end
-
     local lower = string.lower(itemName);
     if lower == 'remove' or lower == 'displaced' then
         return 'special', nil, {}, nil;
     end
-
     local entry = inventory.ByLowerName[lower];
     if entry == nil or #entry.locations == 0 then
         return 'missing', nil, {}, nil;
     end
-
     local status, primaryLoc, allLocs = ResolveEntryOwnership(entry);
     return status, primaryLoc, allLocs, entry.id;
 end
 
--- =========================================================================
--- Lazy Full-Game Equipment Database (used only when browsing "All Game DB")
--- =========================================================================
 function inventory.EnsureGameDb()
     if inventory.GameEquipDb ~= nil then
         return inventory.GameEquipDb;
@@ -277,7 +255,7 @@ function inventory.EnsureGameDb()
         if res ~= nil and (res.Type == 4 or res.Type == 5) and (res.Slots or 0) > 0 then
             local nameStr = (res.Name and res.Name[1]) or '';
             if nameStr ~= '' and nameStr ~= '.' then
-                local descEsc, descSingle, descLower = BuildDescFields(res.Description and res.Description[1] or '');
+                local dInfo = GetCachedDesc(id, res.Description and res.Description[1]);
                 table.insert(db, {
                     id         = id,
                     name       = nameStr,
@@ -287,9 +265,9 @@ function inventory.EnsureGameDb()
                     slots      = res.Slots,
                     jobs       = res.Jobs or 0,
                     level      = res.Level or 0,
-                    desc       = descEsc,
-                    descSingle = descSingle,
-                    descLower  = descLower,
+                    desc       = dInfo.desc,
+                    descSingle = dInfo.descSingle,
+                    descLower  = dInfo.descLower,
                 });
             end
         end
@@ -299,13 +277,6 @@ function inventory.EnsureGameDb()
     return db;
 end
 
--- =========================================================================
--- Query Equippable Items for a Slot + Job
--- slotId   : 1..16 (Main..Back)
--- jobId    : 1..22 or 0/nil for All Jobs
--- scope    : 'owned' (default) | 'ready' | 'all'
--- maxLevel : optional max level filter (0 or nil = no cap)
--- =========================================================================
 local STATUS_RANK = { ready = 1, storage = 2, missing = 3 };
 
 function inventory.GetEquippableItems(slotId, jobId, scope, maxLevel)
@@ -317,22 +288,13 @@ function inventory.GetEquippableItems(slotId, jobId, scope, maxLevel)
     local jobMask  = (jobId and jobId > 0) and bit.lshift(1, jobId) or 0;
     local capLvl   = (maxLevel and maxLevel > 0) and maxLevel or nil;
     local mode     = scope or 'owned';
-
-    local sourceList;
-    if mode == 'all' then
-        sourceList = inventory.EnsureGameDb();
-    else
-        sourceList = inventory.EquippableOwned;
-    end
+    local source   = (mode == 'all') and inventory.EnsureGameDb() or inventory.EquippableOwned;
 
     local results = {};
-    for _, item in ipairs(sourceList) do
-        local matchesSlot = (bit.band(item.slots or 0, slotMask) ~= 0);
-        if matchesSlot then
-            local matchesJob = (jobMask == 0) or (bit.band(item.jobs or 0, jobMask) ~= 0);
-            local matchesLvl = (capLvl == nil) or ((item.level or 0) <= capLvl);
-
-            if matchesJob and matchesLvl then
+    for _, item in ipairs(source) do
+        if bit.band(item.slots or 0, slotMask) ~= 0 then
+            if (jobMask == 0 or bit.band(item.jobs or 0, jobMask) ~= 0)
+                and (capLvl == nil or (item.level or 0) <= capLvl) then
                 local ownedEntry = (mode == 'all') and inventory.ById[item.id] or item;
                 local status, primaryLoc, allLocs = ResolveEntryOwnership(ownedEntry);
 
@@ -360,12 +322,8 @@ function inventory.GetEquippableItems(slotId, jobId, scope, maxLevel)
     table.sort(results, function(a, b)
         local ra = STATUS_RANK[a.status] or 9;
         local rb = STATUS_RANK[b.status] or 9;
-        if ra ~= rb then
-            return ra < rb;
-        end
-        if a.level ~= b.level then
-            return a.level > b.level;
-        end
+        if ra ~= rb then return ra < rb; end
+        if a.level ~= b.level then return a.level > b.level; end
         return a.nameLower < b.nameLower;
     end);
 

@@ -291,11 +291,10 @@ local function ParseTableEntries(src, openBraceIdx)
     return entries, len;
 end
 
--- Locate the opening '{' of the main sets table in the profile source
-local function FindSetsTableOpenBrace(src)
+-- Comment/string-aware scanner that finds an opening '{' matching `matchFn(src, i, len)`
+local function ScanForOpenBrace(src, leadBytes, matchFn)
     local len = #src;
     local i = 1;
-
     while i <= len do
         local b = src:byte(i);
         if b == 45 and src:byte(i + 1) == 45 then
@@ -303,47 +302,54 @@ local function FindSetsTableOpenBrace(src)
         elseif b == 39 or b == 34 then
             i = SkipString(src, i) + 1;
         else
-            -- Check for: local sets = { | local Sets = { | profile.Sets = { | Sets = { (with optional T)
-            local slice = src:sub(i, math.min(len, i + 40));
-            local mEnd;
-            local _, e1 = slice:find('^local%s+[Ss]ets%s*=%s*T?%s*{');
-            local _, e2 = slice:find('^profile%.[Ss]ets%s*=%s*T?%s*{');
-            local _, e3 = slice:find('^[Ss]ets%s*=%s*T?%s*{');
-
-            if e1 then
-                mEnd = e1;
-            elseif e2 then
-                mEnd = e2;
-            elseif e3 then
-                -- Ensure 'Sets' is preceded by whitespace/start of line/punctuation, not part of another word
-                local prev = (i > 1) and src:byte(i - 1) or 10;
-                if not IsIdentChar(prev) and prev ~= 46 then
-                    mEnd = e3;
+            if leadBytes[b] then
+                local mEnd = matchFn(src, i, len);
+                if mEnd then
+                    return i + mEnd - 1;
                 end
-            end
-
-            if mEnd then
-                return i + mEnd - 1; -- exact index of '{'
             end
             i = i + 1;
         end
     end
-
     return nil;
 end
 
+local SETS_LEAD_BYTES  = { [108] = true, [112] = true, [83] = true, [115] = true }; -- l, p, S, s
+local LOCAL_LEAD_BYTES = { [108] = true }; -- l
+
+-- Locate the opening '{' of the main sets table in the profile source
+local function FindSetsTableOpenBrace(src)
+    return ScanForOpenBrace(src, SETS_LEAD_BYTES, function(s, i, len)
+        local slice = s:sub(i, math.min(len, i + 40));
+        local _, e1 = slice:find('^local%s+[Ss]ets%s*=%s*T?%s*{');
+        if e1 then return e1; end
+        local _, e2 = slice:find('^profile%.[Ss]ets%s*=%s*T?%s*{');
+        if e2 then return e2; end
+        local _, e3 = slice:find('^[Ss]ets%s*=%s*T?%s*{');
+        if e3 then
+            local prev = (i > 1) and s:byte(i - 1) or 10;
+            if not IsIdentChar(prev) and prev ~= 46 then
+                return e3;
+            end
+        end
+        return nil;
+    end);
+end
+
 -- Resolve a dotted set path (e.g. 'Idle_Priority' or 'Melee.Dt') inside the sets table
+-- Returns: braceOpen, braceClose, keyStart
 local function FindSetBraceSpan(src, setsOpenBrace, dottedSetName)
     local parts = {};
     for seg in dottedSetName:gmatch('[^%.]+') do
         table.insert(parts, seg);
     end
     if #parts == 0 then
-        return nil, nil;
+        return nil, nil, nil;
     end
 
     local curBrace = setsOpenBrace;
     local curClose = nil;
+    local curKeyStart = nil;
 
     for _, part in ipairs(parts) do
         local entries = ParseTableEntries(src, curBrace);
@@ -365,10 +371,11 @@ local function FindSetBraceSpan(src, setsOpenBrace, dottedSetName)
         end
 
         if not matched or not matched.valueBraceOpen then
-            return nil, nil;
+            return nil, nil, nil;
         end
         curBrace = matched.valueBraceOpen;
         curClose = matched.valueBraceClose;
+        curKeyStart = matched.keyStart;
     end
 
     if curClose == nil then
@@ -376,7 +383,7 @@ local function FindSetBraceSpan(src, setsOpenBrace, dottedSetName)
         curClose = closeIdx;
     end
 
-    return curBrace, curClose;
+    return curBrace, curClose, curKeyStart;
 end
 
 -- Detect how a set formats its slot entries ('priority' | 'descriptor' | 'string')
@@ -564,29 +571,14 @@ local function FindNamedLocalTableOpenBrace(src, tableName)
     end
     local escaped = tableName:gsub('([%(%)%.%%%+%-%*%?%[%]%^%$])', '%%%1');
     local pat = '^local%s+' .. escaped .. '%s*=%s*T?%s*{';
-    local len = #src;
-    local i = 1;
+    local win = #tableName + 24;
 
-    while i <= len do
-        local b = src:byte(i);
-        if b == 45 and src:byte(i + 1) == 45 then
-            i = SkipComment(src, i) + 1;
-        elseif b == 39 or b == 34 then
-            i = SkipString(src, i) + 1;
-        else
-            local slice = src:sub(i, math.min(len, i + #tableName + 24));
-            local _, mEnd = slice:find(pat);
-            if mEnd then
-                local prev = (i > 1) and src:byte(i - 1) or 10;
-                if not IsIdentChar(prev) then
-                    return i + mEnd - 1;
-                end
-            end
-            i = i + 1;
-        end
-    end
-
-    return nil;
+    return ScanForOpenBrace(src, LOCAL_LEAD_BYTES, function(s, i, len)
+        local prev = (i > 1) and s:byte(i - 1) or 10;
+        if IsIdentChar(prev) then return nil; end
+        local _, mEnd = s:sub(i, math.min(len, i + win)):find(pat);
+        return mEnd;
+    end);
 end
 
 -- Patch a single key inside a dynamic local lookup table (e.g. ElementalStaff['Water'])
@@ -610,6 +602,116 @@ local function PatchDynamicKeyInSource(src, ruleObj, keyName, newItemName)
 
     local formatted = string.format("'%s'", EscapeLuaSingleQuoted(newItemName or ''));
     return src:sub(1, matched.valStart - 1) .. formatted .. src:sub(matched.valEnd + 1), nil;
+end
+
+-- Returns byte bounds of the line immediately preceding `lineStart`:
+--   prevStart (first byte of previous line),
+--   prevTextEnd (last byte before \r/\n),
+--   prevFullEnd (last byte including \n)
+local function GetPrevLineBounds(src, lineStart)
+    if lineStart <= 1 then
+        return nil, nil, nil;
+    end
+    local prevFullEnd = lineStart - 1; -- should be '\n'
+    local prevTextEnd = prevFullEnd;
+    if prevTextEnd >= 1 and src:byte(prevTextEnd) == 10 then
+        prevTextEnd = prevTextEnd - 1;
+    end
+    if prevTextEnd >= 1 and src:byte(prevTextEnd) == 13 then
+        prevTextEnd = prevTextEnd - 1;
+    end
+    local prevStart = prevTextEnd;
+    while prevStart >= 1 and src:byte(prevStart) ~= 10 do
+        prevStart = prevStart - 1;
+    end
+    prevStart = prevStart + 1;
+    return prevStart, prevTextEnd, prevFullEnd;
+end
+
+-- Patch or insert the designated 2-line comment block above a set declaration:
+--   -- <Name>
+--   -- <Explainer>
+local function PatchSetCommentInSource(src, setObj, eol)
+    local setsOpen = FindSetsTableOpenBrace(src);
+    if not setsOpen then
+        return nil, 'Could not locate the sets table (e.g. "local sets = {") in this file.';
+    end
+
+    local _, _, setKeyStart = FindSetBraceSpan(src, setsOpen, setObj.name);
+    if not setKeyStart then
+        return nil, 'Could not locate set "' .. tostring(setObj.name) .. '" in file source.';
+    end
+
+    -- Find start of the set declaration line and its indentation
+    local setLineStart = setKeyStart;
+    while setLineStart > 1 and src:byte(setLineStart - 1) ~= 10 do
+        setLineStart = setLineStart - 1;
+    end
+    local setIndent = src:sub(setLineStart, setKeyStart - 1):match('^([ \t]*)') or '    ';
+
+    -- Walk upward skipping blank lines directly above the set declaration
+    local scanCursor = setLineStart;
+    while scanCursor > 1 do
+        local pStart, pTextEnd = GetPrevLineBounds(src, scanCursor);
+        if not pStart then break; end
+        local lineText = (pTextEnd >= pStart) and src:sub(pStart, pTextEnd) or '';
+        if lineText:match('^%s*$') then
+            scanCursor = pStart;
+        else
+            break;
+        end
+    end
+
+    -- Collect contiguous non-divider `--` comment lines above the blank gap
+    local commentLines = {};
+    while scanCursor > 1 do
+        local pStart, pTextEnd, pFullEnd = GetPrevLineBounds(src, scanCursor);
+        if not pStart then break; end
+        local lineText = (pTextEnd >= pStart) and src:sub(pStart, pTextEnd) or '';
+        if lineText:match('^%s*%-%-%[%[') or lineText:match('^%s*%-%-+[%-%=%*_]+%s*$') then
+            break;
+        end
+        if lineText:match('^%s*%-%-') then
+            table.insert(commentLines, 1, {
+                start   = pStart,
+                textEnd = pTextEnd,
+                fullEnd = pFullEnd,
+                text    = lineText,
+            });
+            scanCursor = pStart;
+        else
+            break;
+        end
+    end
+
+    local cleanExplainer = tostring(setObj.commentExplainer or ''):gsub('[\r\n]+', ' '):match('^%s*(.-)%s*$') or '';
+    local cleanName = tostring(setObj.commentName or setObj.displayName or setObj.name or ''):gsub('[\r\n]+', ' '):match('^%s*(.-)%s*$') or '';
+
+    if #commentLines >= 2 then
+        if cleanExplainer == '' then
+            -- Remove the entire designated comment block cleanly
+            local removeStart = commentLines[1].start;
+            local removeEnd   = commentLines[#commentLines].fullEnd;
+            return src:sub(1, removeStart - 1) .. src:sub(removeEnd + 1), nil;
+        end
+
+        -- Update line 2 (and collapse any extra lines 3..N) while keeping line 1 intact
+        local line2 = commentLines[2];
+        local lastLine = commentLines[#commentLines];
+        local line2Indent = line2.text:match('^([ \t]*)') or setIndent;
+        local replacement = line2Indent .. '-- ' .. cleanExplainer;
+        return src:sub(1, line2.start - 1) .. replacement .. src:sub(lastLine.textEnd + 1), nil;
+    else
+        if cleanExplainer == '' then
+            return src, nil;
+        end
+
+        -- Insert new designated 2-line comment block above the set declaration
+        local block = setIndent .. '-- ' .. cleanName .. eol
+            .. setIndent .. '-- ' .. cleanExplainer .. eol
+            .. eol;
+        return src:sub(1, setLineStart - 1) .. block .. src:sub(setLineStart), nil;
+    end
 end
 
 -- =========================================================================
@@ -638,7 +740,7 @@ function saver.SaveWithBackup(profileObj)
     local updatedSrc = originalSrc;
     local patchedSlotsCount = 0;
 
-    -- Apply every dirty slot from every modified set
+    -- Apply every dirty slot and dirty set comment from every modified set
     for _, setObj in ipairs(profileObj.sets or {}) do
         if setObj.isModified and setObj.dirtySlots then
             for slotId, isDirty in pairs(setObj.dirtySlots) do
@@ -651,6 +753,14 @@ function saver.SaveWithBackup(profileObj)
                     patchedSlotsCount = patchedSlotsCount + 1;
                 end
             end
+        end
+        if setObj.commentDirty then
+            local nextSrc, patchErr = PatchSetCommentInSource(updatedSrc, setObj, eol);
+            if not nextSrc then
+                return false, patchErr, nil;
+            end
+            updatedSrc = nextSrc;
+            patchedSlotsCount = patchedSlotsCount + 1;
         end
     end
 
@@ -719,6 +829,11 @@ function saver.SaveWithBackup(profileObj)
     for _, setObj in ipairs(profileObj.sets or {}) do
         setObj.isModified = false;
         setObj.dirtySlots = nil;
+        if setObj.commentDirty then
+            setObj.commentDirty = false;
+            local trimmed = tostring(setObj.commentExplainer or ''):match('^%s*(.-)%s*$') or '';
+            setObj.hasDesignatedComment = (trimmed ~= '');
+        end
     end
     for _, ruleObj in ipairs(profileObj.dynamicRules or {}) do
         ruleObj.isModified = false;
@@ -728,7 +843,7 @@ function saver.SaveWithBackup(profileObj)
     local backupRel = 'backups\\' .. backupFileName;
     local msg;
     if patchedSlotsCount > 0 then
-        msg = string.format('Saved %u slot change(s) to %s (backup: %s)', patchedSlotsCount, fileName, backupRel);
+        msg = string.format('Saved %u change(s) to %s (backup: %s)', patchedSlotsCount, fileName, backupRel);
     else
         msg = string.format('Saved %s (backup: %s)', fileName, backupRel);
     end
